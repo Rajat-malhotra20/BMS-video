@@ -163,16 +163,17 @@ spec:
             initialDelaySeconds: 5
             periodSeconds: 10
           resources:
-            # No ffmpeg, no MediaMTX, no video passing through this
-            # process — it only makes small JSON calls to two vendor APIs
-            # and hands back a URL, so it needs a fraction of the old
-            # Go+MTX container's footprint.
+            # Real cameras never pass through this pod (vendor URLs go
+            # straight to the browser). The extra headroom is for the demo
+            # feed only (Prod/demo.py): ffmpeg looping one 1080p clip with
+            # -c copy (no transcoding) into a localhost MediaMTX, ~0.8 Mbit/s
+            # of HLS served back through the API. Set DEMO_ENABLED=0 to drop it.
             requests:
-              cpu: 50m
-              memory: 64Mi
-            limits:
-              cpu: 250m
+              cpu: 100m
               memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
           securityContext:
             runAsNonRoot: true
             runAsUser: 10001
