@@ -1,0 +1,27 @@
+# Demo feed only (see demo.py): ffmpeg loops demo.mp4 into path
+# "demo" over RTSP, MediaMTX serves it as HLS, and the API proxies that at
+# /api/demo/... (same token, same origin). Everything listens on localhost -
+# nothing here is reachable from outside the pod except through the API.
+logLevel: warn
+rtspAddress: 127.0.0.1:8554
+rtspTransports: [tcp]
+hlsAddress: 127.0.0.1:8888
+hlsAlwaysRemux: yes   # segments ready before the first viewer asks
+hlsVariant: fmp4      # mpegts broke on Chemito's B-frame pattern (see media-MTX/mediamtx.yml)
+hlsSegmentCount: 7
+hlsSegmentDuration: 1s
+rtmp: no
+webrtc: no
+srt: no
+moq: no
+api: no
+playback: no
+authInternalUsers:
+  - user: any
+    ips: ['127.0.0.1', '::1']
+    permissions:
+      - action: publish
+      - action: read
+paths:
+  demo:
+    source: publisher

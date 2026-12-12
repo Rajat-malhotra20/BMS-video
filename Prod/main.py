@@ -15,6 +15,7 @@ import os
 import threading
 import time
 
+import demo
 import settings
 from api import App, serve
 from domain import StreamRequest
@@ -123,6 +124,16 @@ def main():
     app = App(stream, buses, api_token, cors_origin)
 
     threading.Thread(target=run_startup_auto_start, args=(stream, buses), daemon=True).start()
+
+    # Looped recorded clip the frontend shows on an online bus whose real
+    # camera won't open (see demo.py). Off unless clip + binaries are present.
+    if env("DEMO_ENABLED", "1") != "0":
+        demo.start(
+            env("DEMO_VIDEO", "demo/demo.mp4"),
+            env("DEMO_MEDIAMTX_CONFIG", "demo/mediamtx.yml"),
+            env("DEMO_MEDIAMTX_BIN", "mediamtx"),
+            env("DEMO_FFMPEG_BIN", "ffmpeg"),
+        )
 
     serve(app, addr, port)
 

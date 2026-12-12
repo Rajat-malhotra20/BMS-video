@@ -41,6 +41,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
 import auth
+import demo
 import fleet
 from domain import StreamRequest, VendorError
 
@@ -319,6 +320,7 @@ ERRORS = {
     "vendor_error": (502, "The camera vendor returned an error.", True),
     # The account's own channel ceiling: "try again shortly," not "broken."
     "capacity_busy": (503, "All live camera channels are in use. Try again shortly.", True),
+    "demo_unavailable": (503, "The demo feed isn't running on this server.", True),
 }
 
 
@@ -434,6 +436,9 @@ def make_handler(app: App):
                         adapter, params = app.recording_adapter(rest)
                         sub = (qs.get("sub") or [""])[0] == "1"
                         return self._send_json(adapter.playback(params, parse_cams(qs)[0], parse_time(qs, "start"), main=not sub))
+
+                if path.startswith("/api/demo/"):
+                    return self._handle_demo(path[len("/api/demo/"):], qs)
 
                 if path.startswith("/api/download/task/"):
                     parts = path[len("/api/download/task/"):].split("/")
@@ -586,6 +591,28 @@ def make_handler(app: App):
             if out["done"]:
                 out["files"] = download_links(taskid, adapter.download_files(taskid))
             self._send_json(out)
+
+        def _handle_demo(self, name, qs):
+            """The looped demo clip's HLS, proxied from the pod-local MediaMTX
+            (see demo.py). Playlists get the caller's ?token= written onto
+            every URI so the player's follow-up requests pass auth too."""
+            if not demo.enabled:
+                return self._send_error("demo_unavailable")
+            token = (qs.get("token") or [""])[0]
+            try:
+                status, ctype, body = demo.fetch(name, qs)
+            except demo.Unavailable as e:
+                return self._send_error("demo_unavailable", str(e))
+            if status == 200 and name.endswith(".m3u8"):
+                body = demo.rewrite_playlist(body.decode("utf-8", "replace"), token).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            # Playlists change every segment; segments never do.
+            self.send_header("Cache-Control", "no-store" if name.endswith(".m3u8") else "max-age=60")
+            self._send_cors()
+            self.end_headers()
+            self.wfile.write(body)
 
         def _handle_download_file(self, taskid, name):
             """Streams the finished file through this process: the vendor
