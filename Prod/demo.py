@@ -1,4 +1,4 @@
-"""Demo feeds: N recorded clips (demo/1.mp4 ... demo/4.mp4, 1080p30), each looped live.
+"""Demo feeds: N recorded clips (demo/1.mp4 ... demo/7.mp4, 10 min of DL1PD8643 cams 1-7), each looped live.
 
 The frontend falls back to them when a bus's real camera has no video, so
 the CCTV screens never show a dead tile: camera N's panel plays clip N. They

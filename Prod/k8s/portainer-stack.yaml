@@ -165,15 +165,15 @@ spec:
           resources:
             # Real cameras never pass through this pod (vendor URLs go
             # straight to the browser). The extra headroom is for the demo
-            # feed only (Prod/demo.py): ffmpeg looping one 1080p clip with
-            # -c copy (no transcoding) into a localhost MediaMTX, ~0.8 Mbit/s
-            # of HLS served back through the API. Set DEMO_ENABLED=0 to drop it.
+            # feeds only (Prod/demo.py): seven ffmpegs looping demo/1..7.mp4
+            # with -c copy (no transcoding) into a localhost MediaMTX, HLS
+            # served back through the API. Set DEMO_ENABLED=0 to drop it.
             requests:
               cpu: 100m
               memory: 128Mi
             limits:
               cpu: 500m
-              memory: 384Mi
+              memory: 512Mi
           securityContext:
             runAsNonRoot: true
             runAsUser: 10001

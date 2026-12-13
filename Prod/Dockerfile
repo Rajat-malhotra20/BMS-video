@@ -1,7 +1,7 @@
 # Single-container image for the Python fleet API (Prod/). Live vendor
 # cameras are still handed to the browser as direct vendor URLs - nothing
 # real is relayed through here. The only media this image runs is the DEMO
-# feeds (see demo.py): ffmpeg loops Prod/demo/1..4.mp4 into a localhost-only
+# feeds (see demo.py): ffmpeg loops Prod/demo/1..7.mp4 into a localhost-only
 # MediaMTX, and the API proxies their HLS at /api/demo/N/. If a clip or either
 # binary is missing the demo just switches itself off.
 #
@@ -32,7 +32,7 @@ COPY Prod/*.py ./
 COPY Prod/vendorclients/ ./vendorclients/
 COPY Prod/vendors/ ./vendors/
 COPY Prod/services/ ./services/
-# mediamtx.yml + demo clips 1..4.mp4 (~22 MB together).
+# mediamtx.yml + demo clips 1..7.mp4.
 COPY Prod/demo/ ./demo/
 
 USER 10001
