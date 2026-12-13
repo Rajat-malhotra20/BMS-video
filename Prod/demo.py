@@ -1,16 +1,17 @@
-"""Demo feed: a recorded clip (bus DL1PD8643, camera 1, 5 min) looped live.
+"""Demo feeds: N recorded clips (demo/1.mp4 ... demo/4.mp4, 1080p30), each looped live.
 
-The frontend falls back to it on an ONLINE bus whose real camera won't open,
-so the CCTV screens never show a dead tile for a bus that is actually
-running. It is clearly badged "Demo · recorded" there - never passed off as
-that bus's live view.
+The frontend falls back to them when a bus's real camera has no video, so
+the CCTV screens never show a dead tile: camera N's panel plays clip N. They
+are clearly badged "Demo · recorded" there - never passed off as that bus's
+live view.
 
-Pipeline, all inside this pod and all on localhost:
-    ffmpeg -re -stream_loop -1 demo.mp4  --RTSP-->  MediaMTX path "demo"
-    MediaMTX HLS (127.0.0.1:8888)  --proxied by api.py-->  GET /api/demo/...
+Pipeline, all inside this pod and all on localhost, one ffmpeg per clip:
+    ffmpeg -re -stream_loop -1 demo/N.mp4  --RTSP-->  MediaMTX path "demoN"
+    MediaMTX HLS (127.0.0.1:8888)  --proxied by api.py-->  GET /api/demo/N/...
+(/api/demo/<file> without a number is clip 1, for older frontends.)
 
 Only the API port is exposed, so the demo goes through the same token check
-as every other route. Disabled (and /api/demo answers 503) when the clip or
+as every other route. Disabled (and /api/demo answers 503) when a clip or
 either binary is missing - the rest of the API is unaffected.
 """
 
@@ -25,8 +26,8 @@ import urllib.parse
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-HLS_ORIGIN = "http://127.0.0.1:8888/demo/"
-RTSP_URL = "rtsp://127.0.0.1:8554/demo"
+HLS_ORIGIN = "http://127.0.0.1:8888/demo{}/"
+RTSP_URL = "rtsp://127.0.0.1:8554/demo{}"
 RESTART_DELAY = 5
 
 # Filenames MediaMTX serves for a path: index.m3u8, <variant>.m3u8, segments
@@ -35,6 +36,7 @@ _SAFE_NAME = re.compile(r"^[A-Za-z0-9_.-]+\.(m3u8|mp4|m4s|ts)$")
 _URI_ATTR = re.compile(r'URI="([^"]+)"')
 
 enabled = False
+clips = 0  # how many demo clips are looping (paths demo1..demo<clips>)
 
 
 def _supervise(name: str, cmd: list):
@@ -51,11 +53,13 @@ def _supervise(name: str, cmd: list):
         time.sleep(RESTART_DELAY)
 
 
-def start(video: str, config: str, mediamtx: str = "mediamtx", ffmpeg: str = "ffmpeg") -> bool:
-    global enabled
+def start(videos: list, config: str, mediamtx: str = "mediamtx", ffmpeg: str = "ffmpeg") -> bool:
+    """videos[i] loops into MediaMTX path demo<i+1>."""
+    global enabled, clips
     mediamtx_bin, ffmpeg_bin = shutil.which(mediamtx), shutil.which(ffmpeg)
     missing = [what for what, ok in (
-        (f"clip {video}", os.path.isfile(video)),
+        *((f"clip {v}", os.path.isfile(v)) for v in videos),
+        ("clips (none configured)", videos),
         (f"config {config}", os.path.isfile(config)),
         (f"binary {mediamtx}", mediamtx_bin),
         (f"binary {ffmpeg}", ffmpeg_bin),
@@ -66,14 +70,16 @@ def start(video: str, config: str, mediamtx: str = "mediamtx", ffmpeg: str = "ff
 
     threading.Thread(target=_supervise, args=("mediamtx", [mediamtx_bin, config]), daemon=True).start()
     time.sleep(1)  # let MediaMTX bind RTSP before the first publish attempt
-    threading.Thread(target=_supervise, args=("ffmpeg", [
-        ffmpeg_bin, "-hide_banner", "-loglevel", "error",
-        "-re", "-stream_loop", "-1", "-i", video,
-        "-map", "0:v:0", "-c", "copy",   # video only: the clip's audio track is empty
-        "-f", "rtsp", "-rtsp_transport", "tcp", RTSP_URL,
-    ]), daemon=True).start()
+    for n, video in enumerate(videos, 1):
+        threading.Thread(target=_supervise, args=(f"ffmpeg demo{n}", [
+            ffmpeg_bin, "-hide_banner", "-loglevel", "error",
+            "-re", "-stream_loop", "-1", "-i", video,
+            "-map", "0:v:0", "-c", "copy",   # video only, already H.264 1080p30 with 1 s GOPs
+            "-f", "rtsp", "-rtsp_transport", "tcp", RTSP_URL.format(n),
+        ]), daemon=True).start()
+    clips = len(videos)
     enabled = True
-    print(f"demo: enabled ({video})")
+    print(f"demo: enabled ({', '.join(videos)})")
     return True
 
 
@@ -104,16 +110,19 @@ class Unavailable(Exception):
 
 
 def fetch(name: str, query: dict):
-    """(status, content_type, body) for one MediaMTX HLS file. Raises
-    ValueError for a name outside the allow-list, Unavailable when MediaMTX
-    isn't answering. (Not ConnectionError - api.py reads that as "the
-    browser hung up".) `query` (parse_qs output) is forwarded minus our
-    token - MediaMTX ties variant/segment requests to ?session=."""
-    if not _SAFE_NAME.match(name) or ".." in name:
+    """(status, content_type, body) for one MediaMTX HLS file; `name` is
+    "<clip>/<file>" (bare "<file>" = clip 1). Raises ValueError for a name
+    outside the allow-list, Unavailable when MediaMTX isn't answering. (Not
+    ConnectionError - api.py reads that as "the browser hung up".) `query`
+    (parse_qs output) is forwarded minus our token - MediaMTX ties
+    variant/segment requests to ?session=."""
+    clip, _, file = name.rpartition("/")
+    clip = clip or "1"
+    if not (clip.isdigit() and 1 <= int(clip) <= clips) or not _SAFE_NAME.match(file) or ".." in file:
         raise ValueError(f"bad demo file name {name!r}")
     fwd = urllib.parse.urlencode({k: v for k, v in query.items() if k != "token"}, doseq=True)
     try:
-        with urllib.request.urlopen(HLS_ORIGIN + name + (f"?{fwd}" if fwd else ""), timeout=10) as r:
+        with urllib.request.urlopen(HLS_ORIGIN.format(int(clip)) + file + (f"?{fwd}" if fwd else ""), timeout=10) as r:
             return r.status, r.headers.get("Content-Type", "application/octet-stream"), r.read()
     except urllib.error.HTTPError as e:
         return e.code, e.headers.get("Content-Type", "text/plain"), e.read()

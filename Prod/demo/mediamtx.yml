@@ -1,6 +1,6 @@
-# Demo feed only (see demo.py): ffmpeg loops demo.mp4 into path
-# "demo" over RTSP, MediaMTX serves it as HLS, and the API proxies that at
-# /api/demo/... (same token, same origin). Everything listens on localhost -
+# Demo feeds only (see demo.py): one ffmpeg per clip loops demo/N.mp4 into
+# path "demoN" over RTSP, MediaMTX serves each as HLS, and the API proxies
+# them at /api/demo/N/... (same token, same origin). Everything listens on localhost -
 # nothing here is reachable from outside the pod except through the API.
 logLevel: warn
 rtspAddress: 127.0.0.1:8554
@@ -23,5 +23,5 @@ authInternalUsers:
       - action: publish
       - action: read
 paths:
-  demo:
+  "~^demo[0-9]+$":
     source: publisher

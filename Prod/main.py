@@ -125,11 +125,11 @@ def main():
 
     threading.Thread(target=run_startup_auto_start, args=(stream, buses), daemon=True).start()
 
-    # Looped recorded clip the frontend shows on an online bus whose real
-    # camera won't open (see demo.py). Off unless clip + binaries are present.
+    # Looped recorded clips the frontend shows when a bus's real camera has no
+    # video - camera N gets clip N (see demo.py). Off unless clips + binaries are present.
     if env("DEMO_ENABLED", "1") != "0":
         demo.start(
-            env("DEMO_VIDEO", "demo/demo.mp4"),
+            [v for v in env("DEMO_VIDEOS", "demo/1.mp4,demo/2.mp4,demo/3.mp4,demo/4.mp4").split(",") if v],
             env("DEMO_MEDIAMTX_CONFIG", "demo/mediamtx.yml"),
             env("DEMO_MEDIAMTX_BIN", "mediamtx"),
             env("DEMO_FFMPEG_BIN", "ffmpeg"),
