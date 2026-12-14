@@ -5,7 +5,8 @@ the CCTV screens never show a dead tile: camera N's panel plays clip N. They
 are clearly badged "Demo · recorded" there - never passed off as that bus's
 live view.
 
-Pipeline, all inside this pod and all on localhost, one ffmpeg per clip:
+Pipeline, all inside this pod and all on localhost, one ffmpeg for all clips
+(so every camera shows the same moment of the same 10 minutes):
     ffmpeg -re -stream_loop -1 demo/N.mp4  --RTSP-->  MediaMTX path "demoN"
     MediaMTX HLS (127.0.0.1:8888)  --proxied by api.py-->  GET /api/demo/N/...
 (/api/demo/<file> without a number is clip 1, for older frontends.)
@@ -70,13 +71,16 @@ def start(videos: list, config: str, mediamtx: str = "mediamtx", ffmpeg: str = "
 
     threading.Thread(target=_supervise, args=("mediamtx", [mediamtx_bin, config]), daemon=True).start()
     time.sleep(1)  # let MediaMTX bind RTSP before the first publish attempt
-    for n, video in enumerate(videos, 1):
-        threading.Thread(target=_supervise, args=(f"ffmpeg demo{n}", [
-            ffmpeg_bin, "-hide_banner", "-loglevel", "error",
-            "-re", "-stream_loop", "-1", "-i", video,
-            "-map", "0:v:0", "-c", "copy",   # video only, already H.264 1080p30 with 1 s GOPs
-            "-f", "rtsp", "-rtsp_transport", "tcp", RTSP_URL.format(n),
-        ]), daemon=True).start()
+    # ONE ffmpeg for every clip, so the cameras stay on the same moment: they
+    # start together, loop together (the clips are cut to the same length and
+    # aligned on the bus clock) and, if anything fails, restart together.
+    cmd = [ffmpeg_bin, "-hide_banner", "-loglevel", "error"]
+    for video in videos:
+        cmd += ["-re", "-stream_loop", "-1", "-i", video]
+    for n in range(1, len(videos) + 1):
+        cmd += ["-map", f"{n - 1}:v:0", "-c", "copy",   # video only, H.264 with 1 s GOPs
+                "-f", "rtsp", "-rtsp_transport", "tcp", RTSP_URL.format(n)]
+    threading.Thread(target=_supervise, args=("ffmpeg demo", cmd), daemon=True).start()
     clips = len(videos)
     enabled = True
     print(f"demo: enabled ({', '.join(videos)})")
