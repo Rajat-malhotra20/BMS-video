@@ -4,8 +4,15 @@ Prod only serves vendors that hand back a directly playable URL (Chemito,
 Sumith), so there is no remux job and no per-connect resolver to carry.
 """
 
+import re
 from dataclasses import dataclass, field
 from typing import Optional
+
+
+def fleet_name(bus: str) -> str:
+    """The fleet's name for a bus. Chemito has a few units registered without
+    the "1" (DLPD8611 = DL1PD8611); under that name the site never finds them."""
+    return re.sub(r"^DLPD(?=\d{4}$)", "DL1PD", bus)
 
 
 class SourceKind:

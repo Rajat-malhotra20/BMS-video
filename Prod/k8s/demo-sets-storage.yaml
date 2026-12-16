@@ -1,0 +1,65 @@
+# Storage for the per-bus demo footage, and the Job that fills it from S3.
+# Paste into Portainer (namespace bms-dev) BEFORE the bms-video Deployment
+# mounts the volume: it is ReadWriteOnce, so the Job and the pod can't hold it
+# from two different nodes. See DEPLOY.md "Per-bus demo footage".
+#
+# To change the footage: update S3, scale bms-video to 0, delete this Job,
+# apply the file again, wait for Completed, scale bms-video back to 1.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: demo-sets
+  namespace: bms-dev
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: longhorn
+  resources:
+    requests:
+      storage: 10Gi   # 4.7 GB used
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: demo-sets-load
+  namespace: bms-dev
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      # S3 access comes from the node's IAM role; on the host network the
+      # instance metadata is reachable even with IMDSv2 (as for fluent-bit).
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: NotIn
+                    values: ["ip-172-31-4-81"]   # no outbound internet
+      containers:
+        - name: load
+          image: public.ecr.aws/aws-cli/aws-cli:latest
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              aws s3 sync s3://bms-itms/DTC/video/demo-sets/ /data --delete --no-progress --only-show-errors
+              chmod -R a+rX /data
+              test -s /data/buses.txt
+              ls /data/*/7.m3u8 | wc -l
+              du -sh /data
+          env:
+            - name: AWS_REGION
+              value: ap-south-1
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 1Gi }
+          volumeMounts:
+            - name: demo-sets
+              mountPath: /data
+      volumes:
+        - name: demo-sets
+          persistentVolumeClaim:
+            claimName: demo-sets

@@ -11,12 +11,28 @@ Pipeline, all inside this pod and all on localhost, one ffmpeg for all clips
     MediaMTX HLS (127.0.0.1:8888)  --proxied by api.py-->  GET /api/demo/N/...
 (/api/demo/<file> without a number is clip 1, for older frontends.)
 
+Demo sets, when DEMO_SETS_DIR has any (built by tools/build_demo_sets.py: one
+set = one bus-day, 7 cameras, same minutes), give each bus its own footage:
+    GET /api/demo/bus/<bus>/<cam>/index.m3u8
+Only buses listed in buses.txt there. A bus we have footage of gets its own,
+the rest are dealt one at random; either way it is always the same set.
+    GET /api/demo/order -> {"order": [bus, ...]}
+is the order to list those buses in, so that neighbours never show the same
+footage. Nothing runs for them: the files are already
+cut into segments and the playlist is worked out from the clock, so every
+camera of a set shows the same moment and loops forever. For any other bus
+that URL plays clip <cam>.
+
 Only the API port is exposed, so the demo goes through the same token check
 as every other route. Disabled (and /api/demo answers 503) when a clip or
 either binary is missing - the rest of the API is unaffected.
 """
 
+import functools
+import hashlib
+import json
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -25,6 +41,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+from domain import fleet_name
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HLS_ORIGIN = "http://127.0.0.1:8888/demo{}/"
@@ -35,6 +53,14 @@ RESTART_DELAY = 5
 # and init parts (.mp4 for fmp4). No slashes, no "..", nothing else proxied.
 _SAFE_NAME = re.compile(r"^[A-Za-z0-9_.-]+\.(m3u8|mp4|m4s|ts)$")
 _URI_ATTR = re.compile(r'URI="([^"]+)"')
+
+SEG_SECONDS = 2   # tools/build_demo_sets.py cuts exactly this
+LIVE_WINDOW = 6   # segments listed in a playlist
+GAP = 7           # buses before a set may come up again in the order
+
+sets_dir, sets = "", []  # folder names in sets_dir
+_dealt = {}              # bus -> its set, in listing order, for the buses in sets_dir/buses.txt
+_own = {}                # bus -> its own sets (folder = <bus>_<day>)
 
 enabled = False
 clips = 0  # how many demo clips are looping (paths demo1..demo<clips>)
@@ -109,17 +135,106 @@ def rewrite_playlist(text: str, token: str) -> str:
     return "\n".join(out) + "\n"
 
 
+def _bus_key(bus: str) -> str:
+    return fleet_name(re.sub(r"[^A-Z0-9]", "", bus.upper()))
+
+
+def load_sets(folder: str) -> int:
+    """buses.txt in the folder (one bus per line) says which buses get a set.
+    Listing order: 3 buses with their own footage, then the others shuffled,
+    with the remaining own-footage buses in the middle. Each takes the least
+    used set that none of the GAP buses before it has. A bus not listed keeps
+    the built-in clips. Without buses.txt every bus gets a set, by hash."""
+    global sets_dir, sets, _dealt, _own
+    sets_dir, sets, _dealt, _own = folder, [], {}, {}
+    if not os.path.isdir(folder):
+        return 0
+    sets = sorted(d for d in os.listdir(folder)
+                  if not d.startswith(".") and os.path.isfile(os.path.join(folder, d, "1.m3u8")))
+    for s in sets:
+        _own.setdefault(_bus_key(s.partition("_")[0]), []).append(s)
+    listing = os.path.join(folder, "buses.txt")
+    if os.path.isfile(listing):
+        with open(listing, encoding="utf-8") as f:
+            buses = sorted({_bus_key(line) for line in f} - {""})
+        rng = random.Random(1)  # fixed seed: same deal after every restart
+        rng.shuffle(buses)
+        own, rest = [b for b in buses if b in _own], [b for b in buses if b not in _own]
+        mid = len(rest) // 2
+        used = []
+        for b in (own[:3] + rest[:mid] + own[3:] + rest[mid:]) if sets else []:
+            _dealt[b] = min(_own.get(b) or sets, key=lambda s: (s in used[-GAP:], used.count(s), rng.random()))
+            used.append(_dealt[b])
+    print(f"demo: {len(sets)} demo sets for {len(_dealt) or 'any'} buses")
+    return len(sets)
+
+
+def set_for(bus: str):
+    """The bus's set, or None when it has none."""
+    key = _bus_key(bus)
+    if _dealt or not sets:
+        return _dealt.get(key)
+    mine = _own.get(key) or sets
+    return mine[int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], "big") % len(mine)]
+
+
+@functools.lru_cache(maxsize=None)
+def _segments(path: str) -> tuple:
+    """((length, offset), ...) of every segment in <cam>.ts, from its <cam>.m3u8."""
+    with open(path, encoding="utf-8") as f:
+        return tuple((int(n), int(o)) for n, o in re.findall(r"#EXT-X-BYTERANGE:(\d+)@(\d+)", f.read()))
+
+
+def live_playlist(total: int, now: float) -> str:
+    """The LIVE_WINDOW segments "on air" at `now`, looping 0..total-1 forever."""
+    last = int(now // SEG_SECONDS)
+    first = last - LIVE_WINDOW + 1
+    out = ["#EXTM3U", "#EXT-X-VERSION:3", f"#EXT-X-TARGETDURATION:{SEG_SECONDS}",
+           f"#EXT-X-MEDIA-SEQUENCE:{first}", f"#EXT-X-DISCONTINUITY-SEQUENCE:{(first - 1) // total}"]
+    for n in range(first, last + 1):
+        if n % total == 0:  # back to the start: timestamps jump
+            out.append("#EXT-X-DISCONTINUITY")
+        out += [f"#EXTINF:{SEG_SECONDS}.0,", f"{n % total}.ts"]
+    return "\n".join(out) + "\n"
+
+
+def _fetch_set(folder: str, cam: int, file: str):
+    base = os.path.join(sets_dir, folder, str(cam))
+    segments = _segments(base + ".m3u8")
+    if file == "index.m3u8":
+        return 200, "application/vnd.apple.mpegurl", live_playlist(len(segments), time.time()).encode()
+    m = re.fullmatch(r"(\d{1,6})\.ts", file)
+    if not m or int(m[1]) >= len(segments):
+        raise ValueError(f"bad demo file name {file!r}")
+    length, offset = segments[int(m[1])]
+    with open(base + ".ts", "rb") as f:
+        f.seek(offset)
+        return 200, "video/mp2t", f.read(length)
+
+
 class Unavailable(Exception):
     """MediaMTX isn't answering (demo disabled, or still starting)."""
 
 
 def fetch(name: str, query: dict):
     """(status, content_type, body) for one MediaMTX HLS file; `name` is
-    "<clip>/<file>" (bare "<file>" = clip 1). Raises ValueError for a name
+    "<clip>/<file>" (bare "<file>" = clip 1), or of a bus's demo set,
+    "bus/<bus>/<cam>/<file>". Raises ValueError for a name
     outside the allow-list, Unavailable when MediaMTX isn't answering. (Not
     ConnectionError - api.py reads that as "the browser hung up".) `query`
     (parse_qs output) is forwarded minus our token - MediaMTX ties
     variant/segment requests to ?session=."""
+    if name == "order":
+        return 200, "application/json", json.dumps({"order": list(_dealt)}).encode()
+    m = re.fullmatch(r"bus/([^/]+)/(\d{1,2})/([^/]+)", name)
+    if m:
+        cam = (int(m[2]) - 1) % 7 + 1
+        folder = set_for(urllib.parse.unquote(m[1]))
+        if folder:
+            return _fetch_set(folder, cam, m[3])
+        name = f"{cam}/{m[3]}"
+    if not enabled:
+        raise Unavailable("demo is off")
     clip, _, file = name.rpartition("/")
     clip = clip or "1"
     if not (clip.isdigit() and 1 <= int(clip) <= clips) or not _SAFE_NAME.match(file) or ".." in file:

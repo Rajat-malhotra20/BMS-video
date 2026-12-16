@@ -13,7 +13,7 @@ mpegts.js) and re-fetches GET /api/stream/{id} for a fresh one if it drops
 import threading
 import time
 
-from domain import LiveSource, SourceKind, StreamRequest, VendorError
+from domain import LiveSource, SourceKind, StreamRequest, VendorError, fleet_name
 from vendorclients import chemitoapi as rawclient
 
 # Doc §7: "A port can configure up to 4 channels" / "4-way video on one port
@@ -243,14 +243,20 @@ class Adapter:
         from domain import Camera
 
         devices = self._call("list devices", lambda c: c.list_devices())
+        try:
+            online = self._call("online devices", lambda c: c.online_terids())
+        except Exception as e:  # only the list's order depends on it
+            print(f"chemitoapi: online devices: {e}")
+            online = set()
         cams = []
         for d in devices:
-            vendor_id = d.get("carlicence") or d.get("terid", "")
+            vendor_id = fleet_name(d.get("carlicence") or d.get("terid", ""))
             cams.append(Camera(
                 vendor_id=vendor_id,
                 label=vendor_id,
                 vendor_params={"terid": d.get("terid", "")},
                 channels=d.get("channelcount", 0),
+                online=d.get("terid") in online,
             ))
         return cams
 

@@ -146,6 +146,11 @@ class Client:
         )
         return data or []
 
+    def online_terids(self) -> set:
+        """POST /api/v1/basic/state/now — the account's devices that are
+        connected right now (empty list = all of them)."""
+        return {d.get("terid") for d in self._post("/api/v1/basic/state/now", {"terid": []}).get("data") or []}
+
     def live_video_url(self, terid: str, channel: int, audio: bool, stream_type: int, port: int) -> str:
         """GET /api/v1/basic/live/video — the playable FLV URL for one
         device channel (key travels as a query param here, unlike castmaster)."""

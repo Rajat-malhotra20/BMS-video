@@ -30,6 +30,7 @@ class FleetBus:
     cams: list = field(default_factory=list)
     last_seen: int = 0
     cams_available: int = 0
+    live: bool = False  # its camera unit is connected to the vendor right now
 
     def to_json(self) -> dict:
         out = {"id": self.id, "cams": self.cams, "lastSeen": self.last_seen}
@@ -37,6 +38,8 @@ class FleetBus:
             out["label"] = self.label
         if self.cams_available:
             out["camsAvailable"] = self.cams_available
+        if self.live:
+            out["live"] = True
         return out
 
 

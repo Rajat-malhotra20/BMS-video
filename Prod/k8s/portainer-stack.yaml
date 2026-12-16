@@ -90,7 +90,7 @@ spec:
         - name: ecr-pull-secret
       containers:
         - name: bms-video
-          image: 475560691356.dkr.ecr.ap-south-1.amazonaws.com/bms/video-py/dev:latest
+          image: 475560691356.dkr.ecr.ap-south-1.amazonaws.com/bms/video/dev:latest
           imagePullPolicy: Always
           env:
             - name: ADDR
@@ -150,6 +150,9 @@ spec:
           volumeMounts:
             - name: vendor-config
               mountPath: /config
+            - name: demo-sets
+              mountPath: /app/demo-sets
+              readOnly: true
           readinessProbe:
             httpGet:
               path: /health
@@ -181,6 +184,11 @@ spec:
         - name: vendor-config
           configMap:
             name: vendors-config
+        # Per-bus demo footage, filled from S3 - see demo-sets-storage.yaml,
+        # which must be applied first (the pod waits for this volume).
+        - name: demo-sets
+          persistentVolumeClaim:
+            claimName: demo-sets
 
 ---
 # Same name and NodePort (30080) as the Go deployment's `backend` Service —

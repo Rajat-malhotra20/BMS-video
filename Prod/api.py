@@ -43,7 +43,7 @@ from urllib.parse import parse_qs, quote, urlparse
 import auth
 import demo
 import fleet
-from domain import StreamRequest, VendorError
+from domain import StreamRequest, VendorError, fleet_name
 
 CAMS_PER_BUS_FALLBACK = 4
 # Chemito's live-video ports hold 4 channels each and the account exposes 4
@@ -88,7 +88,7 @@ class App:
         cfg = self.buses.get(bus)
         if cfg is not None:
             return cfg.vendor, cfg.vendor_params
-        return self.stream.roster_vendor(bus)
+        return self.stream.roster_vendor(fleet_name(bus))  # the vendor's own spelling works too
 
     def refresh_stream(self, bus: str, cam: int, main: bool = True):
         """What GET /api/stream/{id} calls for each cam — ALWAYS re-resolves
@@ -110,7 +110,9 @@ class App:
         summary = fleet.merge_roster(summary, self.stream.vendor_roster())
 
         counts = self.stream.channel_counts()
+        live = {e.key.removesuffix("_1") for e in self.stream.vendor_roster() if e.online}
         for b in summary.buses:
+            b.live = b.id in live
             if b.id in counts:
                 b.cams_available = counts[b.id]
         return summary.to_json()
@@ -596,8 +598,6 @@ def make_handler(app: App):
             """The looped demo clip's HLS, proxied from the pod-local MediaMTX
             (see demo.py). Playlists get the caller's ?token= written onto
             every URI so the player's follow-up requests pass auth too."""
-            if not demo.enabled:
-                return self._send_error("demo_unavailable")
             token = (qs.get("token") or [""])[0]
             try:
                 status, ctype, body = demo.fetch(name, qs)

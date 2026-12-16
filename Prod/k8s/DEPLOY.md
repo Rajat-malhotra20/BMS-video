@@ -5,7 +5,7 @@ supervisord — see `Prod/api.py`'s module docstring for why). Single node,
 same `bms-dev` namespace, and the **same Deployment/Service names and
 NodePort** the Go stack used — this replaces it, not runs alongside it.
 
-Image: `475560691356.dkr.ecr.ap-south-1.amazonaws.com/bms/video-py/dev:latest`
+Image: `475560691356.dkr.ecr.ap-south-1.amazonaws.com/bms/video/dev:latest`
 
 ---
 
@@ -53,13 +53,13 @@ Keep that file around until you're confident in the cutover.
 
 From the repo root (build context includes `Prod/`):
 ```bash
-docker build -t 475560691356.dkr.ecr.ap-south-1.amazonaws.com/bms/video-py/dev:latest -f Prod/Dockerfile .
+docker build -t 475560691356.dkr.ecr.ap-south-1.amazonaws.com/bms/video/dev:latest -f Prod/Dockerfile .
 ```
 
 ### 2. Save it to a file and copy to the node
 
 ```bash
-docker save 475560691356.dkr.ecr.ap-south-1.amazonaws.com/bms/video-py/dev:latest -o bms-py.tar
+docker save 475560691356.dkr.ecr.ap-south-1.amazonaws.com/bms/video/dev:latest -o bms-py.tar
 scp bms-py.tar user@<node-ip>:/tmp/
 ```
 
@@ -78,7 +78,7 @@ sudo docker load -i /tmp/bms-py.tar
 
 Confirm kubelet can see it:
 ```bash
-sudo crictl images | grep bms/video-py
+sudo crictl images | grep bms/video
 ```
 
 ### 4. Apply the stack
@@ -178,3 +178,33 @@ only vendor URLs it hands straight back to the frontend.
 - `vendor-credentials` secret exists if you need the vendor bridge — the pod starts without it, but no vendor can authenticate.
 - `ecr-pull-secret` is valid, or switch `imagePullPolicy` to `Never` and use the manual-load path only.
 - No bus still depends on castmaster/n9m before deleting `bms-ingest` — see "Cutover" above.
+
+## Per-bus demo footage
+
+A camera with no live video shows recorded footage, always badged
+"Demo · recorded". Buses in `buses.txt` get a set each (their own footage when
+we have it, else one dealt at random); other buses keep the 7 built-in clips.
+
+| Where | Path |
+|---|---|
+| PC that makes the sets | `C:\bms-recordings\_sets` (outside git and OneDrive) |
+| Master copy | `s3://bms-itms/DTC/video/demo-sets/` (private: passengers are visible) |
+| Cluster | Longhorn volume `demo-sets`, namespace `bms-dev` |
+| Inside the pod | `/app/demo-sets`, read-only |
+| Browser | `/api/demo/bus/<bus>/<cam>/index.m3u8` |
+
+No SSH needed:
+
+1. PC: `python tools/fetch_recordings.py`, then `python tools/build_demo_sets.py`.
+2. AWS Console: upload everything inside `_sets` (15 folders and `buses.txt`,
+   4.7 GB) to `bms-itms/DTC/video/demo-sets/`. Skip folders starting with a dot.
+3. Portainer: apply `demo-sets-storage.yaml`, wait until the Job
+   `demo-sets-load` is Completed. Its log must end with `15` and the size.
+4. Build and push the image (see above).
+5. Portainer: edit the manifest bms-video already runs from, adding only the
+   `demo-sets` volumeMount and volume from `portainer-stack.yaml`. Don't apply
+   that whole file over it: on 2026-12-16 the cluster's env, memory limit and
+   vendors-config differed from it.
+6. The log must say `demo: 15 demo sets for 50 buses`. Then deploy the frontend.
+
+The sets are read at start: restart the pod after changing them.
