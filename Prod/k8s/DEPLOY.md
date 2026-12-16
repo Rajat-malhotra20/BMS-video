@@ -5,7 +5,7 @@ supervisord — see `Prod/api.py`'s module docstring for why). Single node,
 same `bms-dev` namespace, and the **same Deployment/Service names and
 NodePort** the Go stack used — this replaces it, not runs alongside it.
 
-Image: `475560691356.dkr.ecr.ap-south-1.amazonaws.com/bms/video-py/dev:latest`
+Image: `475560691356.dkr.ecr.ap-south-1.amazonaws.com/bms/video/dev:latest`
 
 ---
 
@@ -53,13 +53,13 @@ Keep that file around until you're confident in the cutover.
 
 From the repo root (build context includes `Prod/`):
 ```bash
-docker build -t 475560691356.dkr.ecr.ap-south-1.amazonaws.com/bms/video-py/dev:latest -f Prod/Dockerfile .
+docker build -t 475560691356.dkr.ecr.ap-south-1.amazonaws.com/bms/video/dev:latest -f Prod/Dockerfile .
 ```
 
 ### 2. Save it to a file and copy to the node
 
 ```bash
-docker save 475560691356.dkr.ecr.ap-south-1.amazonaws.com/bms/video-py/dev:latest -o bms-py.tar
+docker save 475560691356.dkr.ecr.ap-south-1.amazonaws.com/bms/video/dev:latest -o bms-py.tar
 scp bms-py.tar user@<node-ip>:/tmp/
 ```
 
@@ -78,7 +78,7 @@ sudo docker load -i /tmp/bms-py.tar
 
 Confirm kubelet can see it:
 ```bash
-sudo crictl images | grep bms/video-py
+sudo crictl images | grep bms/video
 ```
 
 ### 4. Apply the stack
@@ -188,34 +188,23 @@ we have it, else one dealt at random); other buses keep the 7 built-in clips.
 | Where | Path |
 |---|---|
 | PC that makes the sets | `C:\bms-recordings\_sets` (outside git and OneDrive) |
-| Node running the pod | `/opt/bms-demo-sets` |
-| Inside the pod | `/app/demo-sets` (read-only; `DEMO_SETS_DIR` overrides) |
-| Browser | `/api/demo/bus/<bus>/<cam>/index.m3u8` (no file path is ever exposed) |
+| Master copy | `s3://bms-itms/DTC/demo-sets/` (private: passengers are visible) |
+| Cluster | Longhorn volume `demo-sets`, namespace `bms-dev` |
+| Inside the pod | `/app/demo-sets`, read-only |
+| Browser | `/api/demo/bus/<bus>/<cam>/index.m3u8` |
 
-Why a node folder and not a Longhorn volume: the pod may not run on
-`ip-172-31-4-81` (no internet there), and new Longhorn volumes could not be
-formatted on `ip-172-31-0-26` (2026-11-10). The folder is created empty if
-missing, so the pod always starts. If the pod ever moves to another node, copy
-the sets there too.
+No SSH needed:
 
-```bash
-# 1. On the PC: download and convert (password of media-live5 in VENDOR_CHEMITOAPI_PASSWORD_5)
-python tools/fetch_recordings.py
-python tools/build_demo_sets.py
+1. PC: `python tools/fetch_recordings.py`, then `python tools/build_demo_sets.py`.
+2. AWS Console: upload everything inside `_sets` (15 folders and `buses.txt`,
+   4.7 GB) to `bms-itms/DTC/demo-sets/`. Skip folders starting with a dot.
+3. Portainer: apply `demo-sets-storage.yaml`, wait until the Job
+   `demo-sets-load` is Completed. Its log must end with `15` and the size.
+4. Build and push the image (see above).
+5. Portainer: edit the manifest bms-video already runs from, adding only the
+   `demo-sets` volumeMount and volume from `portainer-stack.yaml`. Don't apply
+   that whole file over it: on 2026-12-16 the cluster's env, memory limit and
+   vendors-config differed from it.
+6. The log must say `demo: 15 demo sets for 50 buses`. Then deploy the frontend.
 
-# 2. Which node is the pod on, and does it have about 10 GB free?
-kubectl -n bms-dev get pod -l app=bms-video -o wide
-ssh user@<node-ip> 'df -h /opt; sudo mkdir -p /opt/bms-demo-sets; sudo chown $USER /opt/bms-demo-sets'
-
-# 3. Copy (about 5 GB)
-scp -r C:/bms-recordings/_sets/* user@<node-ip>:/opt/bms-demo-sets/
-ssh user@<node-ip> 'chmod -R a+rX /opt/bms-demo-sets'
-
-# 4. Deploy this backend, then check the log: "demo: 15 demo sets for 50 buses"
-kubectl apply -f Prod/k8s/portainer-stack.yaml
-kubectl -n bms-dev rollout restart deploy/bms-video
-kubectl -n bms-dev logs deploy/bms-video | grep "demo sets"
-```
-
-The sets are read at start: restart the pod after changing them or `buses.txt`.
-Deploy this backend before the frontend that asks for `/api/demo/bus/...`.
+The sets are read at start: restart the pod after changing them.
