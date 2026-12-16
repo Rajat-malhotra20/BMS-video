@@ -128,6 +128,7 @@ def main():
     # Looped recorded clips the frontend shows when a bus's real camera has no
     # video - camera N gets clip N (see demo.py). Off unless clips + binaries are present.
     if env("DEMO_ENABLED", "1") != "0":
+        demo.load_sets(env("DEMO_SETS_DIR", "demo-sets"))  # per-bus footage, when there is any
         demo.start(
             [v for v in env("DEMO_VIDEOS", "demo/1.mp4,demo/2.mp4,demo/3.mp4,demo/4.mp4,demo/5.mp4,demo/6.mp4,demo/7.mp4").split(",") if v],
             env("DEMO_MEDIAMTX_CONFIG", "demo/mediamtx.yml"),

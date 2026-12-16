@@ -178,3 +178,44 @@ only vendor URLs it hands straight back to the frontend.
 - `vendor-credentials` secret exists if you need the vendor bridge — the pod starts without it, but no vendor can authenticate.
 - `ecr-pull-secret` is valid, or switch `imagePullPolicy` to `Never` and use the manual-load path only.
 - No bus still depends on castmaster/n9m before deleting `bms-ingest` — see "Cutover" above.
+
+## Per-bus demo footage
+
+A camera with no live video shows recorded footage, always badged
+"Demo · recorded". Buses in `buses.txt` get a set each (their own footage when
+we have it, else one dealt at random); other buses keep the 7 built-in clips.
+
+| Where | Path |
+|---|---|
+| PC that makes the sets | `C:\bms-recordings\_sets` (outside git and OneDrive) |
+| Node running the pod | `/opt/bms-demo-sets` |
+| Inside the pod | `/app/demo-sets` (read-only; `DEMO_SETS_DIR` overrides) |
+| Browser | `/api/demo/bus/<bus>/<cam>/index.m3u8` (no file path is ever exposed) |
+
+Why a node folder and not a Longhorn volume: the pod may not run on
+`ip-172-31-4-81` (no internet there), and new Longhorn volumes could not be
+formatted on `ip-172-31-0-26` (2026-11-10). The folder is created empty if
+missing, so the pod always starts. If the pod ever moves to another node, copy
+the sets there too.
+
+```bash
+# 1. On the PC: download and convert (password of media-live5 in VENDOR_CHEMITOAPI_PASSWORD_5)
+python tools/fetch_recordings.py
+python tools/build_demo_sets.py
+
+# 2. Which node is the pod on, and does it have about 10 GB free?
+kubectl -n bms-dev get pod -l app=bms-video -o wide
+ssh user@<node-ip> 'df -h /opt; sudo mkdir -p /opt/bms-demo-sets; sudo chown $USER /opt/bms-demo-sets'
+
+# 3. Copy (about 5 GB)
+scp -r C:/bms-recordings/_sets/* user@<node-ip>:/opt/bms-demo-sets/
+ssh user@<node-ip> 'chmod -R a+rX /opt/bms-demo-sets'
+
+# 4. Deploy this backend, then check the log: "demo: 15 demo sets for 50 buses"
+kubectl apply -f Prod/k8s/portainer-stack.yaml
+kubectl -n bms-dev rollout restart deploy/bms-video
+kubectl -n bms-dev logs deploy/bms-video | grep "demo sets"
+```
+
+The sets are read at start: restart the pod after changing them or `buses.txt`.
+Deploy this backend before the frontend that asks for `/api/demo/bus/...`.

@@ -150,6 +150,9 @@ spec:
           volumeMounts:
             - name: vendor-config
               mountPath: /config
+            - name: demo-sets
+              mountPath: /app/demo-sets
+              readOnly: true
           readinessProbe:
             httpGet:
               path: /health
@@ -181,6 +184,12 @@ spec:
         - name: vendor-config
           configMap:
             name: vendors-config
+        # Per-bus demo footage (about 5 GB), copied onto the node by hand from
+        # C:\bms-recordings\_sets - see DEPLOY.md. Empty = the 7 built-in clips.
+        - name: demo-sets
+          hostPath:
+            path: /opt/bms-demo-sets
+            type: DirectoryOrCreate
 
 ---
 # Same name and NodePort (30080) as the Go deployment's `backend` Service —
