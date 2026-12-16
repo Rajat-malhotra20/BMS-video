@@ -45,7 +45,7 @@ spec:
           command: ["/bin/sh", "-ec"]
           args:
             - |
-              aws s3 sync s3://bms-itms/DTC/demo-sets/ /data --delete --no-progress --only-show-errors
+              aws s3 sync s3://bms-itms/DTC/video/demo-sets/ /data --delete --no-progress --only-show-errors
               chmod -R a+rX /data
               test -s /data/buses.txt
               ls /data/*/7.m3u8 | wc -l

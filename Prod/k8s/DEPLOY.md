@@ -188,7 +188,7 @@ we have it, else one dealt at random); other buses keep the 7 built-in clips.
 | Where | Path |
 |---|---|
 | PC that makes the sets | `C:\bms-recordings\_sets` (outside git and OneDrive) |
-| Master copy | `s3://bms-itms/DTC/demo-sets/` (private: passengers are visible) |
+| Master copy | `s3://bms-itms/DTC/video/demo-sets/` (private: passengers are visible) |
 | Cluster | Longhorn volume `demo-sets`, namespace `bms-dev` |
 | Inside the pod | `/app/demo-sets`, read-only |
 | Browser | `/api/demo/bus/<bus>/<cam>/index.m3u8` |
@@ -197,7 +197,7 @@ No SSH needed:
 
 1. PC: `python tools/fetch_recordings.py`, then `python tools/build_demo_sets.py`.
 2. AWS Console: upload everything inside `_sets` (15 folders and `buses.txt`,
-   4.7 GB) to `bms-itms/DTC/demo-sets/`. Skip folders starting with a dot.
+   4.7 GB) to `bms-itms/DTC/video/demo-sets/`. Skip folders starting with a dot.
 3. Portainer: apply `demo-sets-storage.yaml`, wait until the Job
    `demo-sets-load` is Completed. Its log must end with `15` and the size.
 4. Build and push the image (see above).
