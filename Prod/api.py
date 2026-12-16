@@ -110,7 +110,9 @@ class App:
         summary = fleet.merge_roster(summary, self.stream.vendor_roster())
 
         counts = self.stream.channel_counts()
+        live = {e.key.removesuffix("_1") for e in self.stream.vendor_roster() if e.online}
         for b in summary.buses:
+            b.live = b.id in live
             if b.id in counts:
                 b.cams_available = counts[b.id]
         return summary.to_json()

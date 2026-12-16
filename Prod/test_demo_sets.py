@@ -1,4 +1,5 @@
 """python test_demo_sets.py - demo sets: even sharing, looping playlist, file access."""
+import json
 import os
 import shutil
 import tempfile
@@ -20,6 +21,7 @@ with tempfile.TemporaryDirectory() as d:
     assert demo.load_sets(d) == 40
     first = {b: demo.set_for(b) for b in buses}
     assert max(Counter(first.values()).values()) == 2 and len(set(first.values())) == 40
+    assert sorted(json.loads(demo.fetch("order", {})[2])["order"]) == buses
     demo.load_sets(d)
     assert first == {b: demo.set_for(b) for b in buses}          # same after a restart
     assert demo.set_for("dl1pd 8600") == first["DL1PD8600"]
@@ -47,6 +49,25 @@ with tempfile.TemporaryDirectory() as d:
     assert demo.set_for("DL1PD8621") == "DL1PD8621_2026-12-16"
     assert max(Counter(demo.set_for(b) for b in buses if b not in ("DL1PD8611", "DL1PD8621")).values()) == 2
 
+    # the real case: 5 buses x 3 days for 50 buses. Own footage: 3 first, 2 in the middle; neighbours never alike.
+    for s in os.listdir(d):
+        if s != "buses.txt" and s != "set00":
+            shutil.rmtree(f"{d}/{s}")
+    own = buses[:5]
+    for b in own:
+        for day in (14, 15, 16):
+            shutil.copytree(f"{d}/set00", f"{d}/{b}_2026-12-{day}")
+    shutil.rmtree(f"{d}/set00")
+    with open(f"{d}/buses.txt", "w") as f:
+        f.write("\n".join(buses[:50]))
+    assert demo.load_sets(d) == 15
+    order = json.loads(demo.fetch("order", {})[2])["order"]
+    shown = [demo.set_for(b) for b in order]
+    assert len(order) == 50 and set(order[:3]) < set(own) and not set(order[-5:]) & set(own)
+    assert all(demo.set_for(b).startswith(b) for b in own)
+    assert all(len(set(shown[i:i + 8])) == 8 for i in range(43)) and max(Counter(shown).values()) <= 5
+    assert len(set(shown[-5:])) == 5
+
     os.remove(f"{d}/buses.txt")
     demo.load_sets(d)
     assert demo.set_for("ANY1") in demo.sets and demo.set_for("ANY1") == demo.set_for("any 1")
@@ -67,8 +88,10 @@ from vendors.chemitoapi_adapter import Adapter  # noqa: E402
 from vendors.registry import Registry  # noqa: E402
 
 a = Adapter("http://x", "u", "p")
-a._call = lambda op, fn: [{"carlicence": "DLPD8594", "terid": "T1", "channelcount": 9}, {"carlicence": "DL1PD8621", "terid": "T2"}]
+a._call = lambda op, fn: {"T1"} if op == "online devices" else [
+    {"carlicence": "DLPD8594", "terid": "T1", "channelcount": 9}, {"carlicence": "DL1PD8621", "terid": "T2"}]
 app = App(StreamService(Registry(a)), {}, "", "*")
 assert app.vendor_for("DL1PD8594") == app.vendor_for("DLPD8594") == ("chemitoapi", {"terid": "T1"})
 assert app.vendor_for("DL1PD8621")[1] == {"terid": "T2"} and app.vendor_for("DL1PD9999") == (None, None)
+assert {b["id"]: b.get("live", False) for b in app.fleet_summary()["buses"]} == {"DL1PD8594": True, "DL1PD8621": False}
 print("live names ok")

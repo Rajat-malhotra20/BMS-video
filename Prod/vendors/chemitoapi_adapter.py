@@ -243,6 +243,11 @@ class Adapter:
         from domain import Camera
 
         devices = self._call("list devices", lambda c: c.list_devices())
+        try:
+            online = self._call("online devices", lambda c: c.online_terids())
+        except Exception as e:  # only the list's order depends on it
+            print(f"chemitoapi: online devices: {e}")
+            online = set()
         cams = []
         for d in devices:
             vendor_id = fleet_name(d.get("carlicence") or d.get("terid", ""))
@@ -251,6 +256,7 @@ class Adapter:
                 label=vendor_id,
                 vendor_params={"terid": d.get("terid", "")},
                 channels=d.get("channelcount", 0),
+                online=d.get("terid") in online,
             ))
         return cams
 
